@@ -1,37 +1,38 @@
 import java.util.TreeMap;
 
-final class Bank {
+public class Bank {
     private final TreeMap<Integer, Account> accounts = new TreeMap<>();
     private final TransactionLog log;
 
-    Bank(TransactionLog log) {
+    public Bank(TransactionLog log) {
         this.log = log;
     }
 
-    synchronized void createAccount(int id, long initialBalance) {
+    public synchronized void createAccount(int id, long initialBalance) {
         if (initialBalance < 0) {
             throw new IllegalArgumentException("Начальный баланс не может быть отрицательным");
         }
-        if (accounts.putIfAbsent(id, new Account(id, initialBalance)) != null) {
-            throw new IllegalArgumentException("Счёт уже существует: " + id);
+        if (accounts.containsKey(id)) {
+            throw new IllegalArgumentException("Счет уже существует: " + id);
         }
+        accounts.put(id, new Account(id, initialBalance));
         log.record(TransactionLog.Operation.OPEN, null, id, initialBalance, true);
     }
 
-    void deposit(int id, long amount) {
-        requirePositive(amount);
+    public void deposit(int id, long amount) {
+        checkAmount(amount);
         Account account = findAccount(id);
         account.lock.lock();
         try {
-            account.balance = Math.addExact(account.balance, amount);
+            account.balance += amount;
             log.record(TransactionLog.Operation.DEPOSIT, null, id, amount, true);
         } finally {
             account.lock.unlock();
         }
     }
 
-    boolean withdraw(int id, long amount) {
-        requirePositive(amount);
+    public boolean withdraw(int id, long amount) {
+        checkAmount(amount);
         Account account = findAccount(id);
         account.lock.lock();
         try {
@@ -46,25 +47,31 @@ final class Bank {
         }
     }
 
-    boolean transfer(int fromId, int toId, long amount) {
-        requirePositive(amount);
+    public boolean transfer(int fromId, int toId, long amount) {
+        checkAmount(amount);
         if (fromId == toId) {
-            throw new IllegalArgumentException("Нужны два разных счёта");
+            throw new IllegalArgumentException("Нужны два разных счета");
         }
 
         Account from = findAccount(fromId);
         Account to = findAccount(toId);
-        Account first = from.id < to.id ? from : to;
-        Account second = first == from ? to : from;
+        Account first;
+        Account second;
+        if (from.id < to.id) {
+            first = from;
+            second = to;
+        } else {
+            first = to;
+            second = from;
+        }
 
         first.lock.lock();
         second.lock.lock();
         try {
             boolean accepted = from.balance >= amount;
             if (accepted) {
-                long newBalance = Math.addExact(to.balance, amount);
                 from.balance -= amount;
-                to.balance = newBalance;
+                to.balance += amount;
             }
             log.record(TransactionLog.Operation.TRANSFER, fromId, toId, amount, accepted);
             return accepted;
@@ -74,7 +81,7 @@ final class Bank {
         }
     }
 
-    long balance(int id) {
+    public long balance(int id) {
         Account account = findAccount(id);
         account.lock.lock();
         try {
@@ -84,18 +91,18 @@ final class Bank {
         }
     }
 
-    synchronized long totalBalance() {
+    public synchronized long totalBalance() {
         for (Account account : accounts.values()) {
             account.lock.lock();
         }
         try {
             long total = 0;
             for (Account account : accounts.values()) {
-                total = Math.addExact(total, account.balance);
+                total += account.balance;
             }
             return total;
         } finally {
-            for (Account account : accounts.descendingMap().values()) {
+            for (Account account : accounts.values()) {
                 account.lock.unlock();
             }
         }
@@ -104,12 +111,12 @@ final class Bank {
     private synchronized Account findAccount(int id) {
         Account account = accounts.get(id);
         if (account == null) {
-            throw new IllegalArgumentException("Счёт не найден: " + id);
+            throw new IllegalArgumentException("Счет не найден: " + id);
         }
         return account;
     }
 
-    private static void requirePositive(long amount) {
+    private static void checkAmount(long amount) {
         if (amount <= 0) {
             throw new IllegalArgumentException("Сумма операции должна быть положительной");
         }
